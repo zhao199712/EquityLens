@@ -293,3 +293,24 @@ def test_intraday_source_replaces_shape_but_keeps_adjusted_returns(tmp_path):
     assert realized[0, 0] == pytest.approx(expected)
     assert realized[1, 0] == pytest.approx(base[2][1, 0])  # BBB falls back to the bundle bar
     assert info["droppedRows"]["intraday_source_missing"] == 5  # AAA 01-05 + four BBB sessions
+
+
+def test_persistence_cap_override_applies_to_every_model_and_restores():
+    from equitylens_mathematics import garch
+    from equitylens_mathematics.research import gjr_garch_x, realized_garch, vt_gjr
+    from equitylens_mathematics.research.variance_model_comparison import override_persistence_cap
+
+    modules = (garch, vt_gjr, gjr_garch_x, realized_garch)
+    original = garch.MAX_HEALTHY_PERSISTENCE
+    try:
+        override_persistence_cap(0.999)
+        assert all(m.MAX_HEALTHY_PERSISTENCE == 0.999 for m in modules)
+        values = _simulate_gjr(1500, 0.002, 0.02, 0.08, 0.93, seed=3)  # persistence 0.99
+        params, *_ = fit_gjr_asset(values)
+        assert params.persistence < 0.999
+        with pytest.raises(ValueError):
+            override_persistence_cap(1.01)
+    finally:
+        for m in modules:
+            m.MAX_HEALTHY_PERSISTENCE = original
+    assert garch.MAX_HEALTHY_PERSISTENCE == 0.995

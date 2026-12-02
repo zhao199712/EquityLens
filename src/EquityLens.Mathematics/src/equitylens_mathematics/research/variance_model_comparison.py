@@ -64,6 +64,25 @@ UNIVERSES = {
 SEED_NAMESPACE = "yzrg"
 
 
+# --------------------------------------------------------------------------- persistence cap
+
+
+def override_persistence_cap(cap: float) -> None:
+    """Research-only sensitivity: replace the 0.995 health-gate cap for this process.
+
+    Production `garch.py` is not edited; its module constant (and the copies the
+    research modules imported) is overwritten at runtime, so every model is
+    constrained identically. The cap must stay <= 1: variance targeting needs
+    omega = target * (1 - persistence) > 0, which already excludes 1 itself.
+    """
+    if not 0.9 <= cap <= 1.0:
+        raise ValueError("persistence cap must lie in [0.9, 1.0]")
+    from .. import garch
+    from . import gjr_garch_x, realized_garch, vt_gjr
+    for module in (garch, vt_gjr, gjr_garch_x, realized_garch):
+        module.MAX_HEALTHY_PERSISTENCE = cap
+
+
 # --------------------------------------------------------------------------- data
 
 
@@ -366,11 +385,15 @@ def main() -> None:
     parser.add_argument("--universe", choices=tuple(UNIVERSES), default="top10")
     parser.add_argument("--finmind-ohlc", type=Path,
                         help="directory of FinMind {ticker}.json responses; replaces bundle open/high/low")
+    parser.add_argument("--persistence-cap", type=float,
+                        help="research sensitivity only: replace the 0.995 health-gate cap for every model")
     parser.add_argument("--tag", default="", help="cache suffix starting with @, e.g. @yahoo; compare it via --models gjrx@yahoo")
     parser.add_argument("--run", choices=MODELS, help="replay one model and cache it; omit to compare")
     parser.add_argument("--models", default=",".join(MODELS), help="comparison order, baseline first")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.persistence_cap is not None:
+        override_persistence_cap(args.persistence_cap)
 
     universe = UNIVERSES[args.universe]
     tickers = universe["tickers"]
