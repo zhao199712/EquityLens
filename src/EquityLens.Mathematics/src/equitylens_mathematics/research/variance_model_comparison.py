@@ -54,6 +54,12 @@ MODEL_NAMES = {
     "gjrx": "VT-GJR-GARCH-X-t (Yang-Zhang) + Joint-Vector FHS",
 }
 STOCKS = ("2330", "2454", "2317", "2308", "3711", "1303", "2383", "2881", "2891", "2303")
+# long9 mirrors evals/equitylens_eval/history_seed.py: top10 without 3711 (listed 2018-04-30),
+# prices from 2004-01-01, snapshot weights renormalized over the nine names.
+UNIVERSES = {
+    "top10": {"tickers": STOCKS, "dataStart": None},
+    "long9": {"tickers": tuple(t for t in STOCKS if t != "3711"), "dataStart": "2004-01-01"},
+}
 # Seed namespace used for the published run; changing it changes every draw.
 SEED_NAMESPACE = "yzrg"
 
@@ -61,23 +67,62 @@ SEED_NAMESPACE = "yzrg"
 # --------------------------------------------------------------------------- data
 
 
-def load_ohlc_panel(bundle: Path, tickers=STOCKS, window: int = LOOKBACK):
-    """Return dates, log returns and one-day Yang-Zhang variances (assets x days)."""
+def load_finmind_intraday(directory: Path, tickers) -> dict[str, dict[str, tuple[float, float, float, float]]]:
+    """Raw (unadjusted) FinMind TaiwanStockPrice OHLC from `{ticker}.json` API responses.
+
+    Download one file per ticker, e.g.
+    https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id=2330&start_date=2003-06-01
+    Sessions with zero volume or non-positive prices are skipped.
+    """
+    result: dict[str, dict[str, tuple[float, float, float, float]]] = {}
+    for ticker in tickers:
+        payload = json.loads((directory / f"{ticker}.json").read_text())
+        if payload.get("status") != 200:
+            raise ValueError(f"FinMind file for {ticker} is not a successful response")
+        result[ticker] = {
+            row["date"]: (float(row["open"]), float(row["max"]), float(row["min"]), float(row["close"]))
+            for row in payload["data"]
+            if row.get("Trading_Volume", 0) > 0 and min(row["open"], row["max"], row["min"], row["close"]) > 0
+        }
+    return result
+
+
+def load_ohlc_panel(bundle: Path, tickers=STOCKS, window: int = LOOKBACK, data_start: str | None = None,
+                    intraday: dict[str, dict[str, tuple[float, float, float, float]]] | None = None):
+    """Return dates, log returns and one-day Yang-Zhang variances (assets x days).
+
+    Prices before `data_start` and dates flagged in `historyAudit.largeReturns`
+    (unreviewed provider jumps, as in the history eval export) are excluded.
+
+    `intraday` optionally replaces the bundle's open/high/low with another raw
+    source (FinMind): each bar is scaled by bundle adjusted_close / source close,
+    so closes and returns stay on the bundle's adjusted basis and only the
+    intraday shape and overnight gap come from the source. Sessions missing in
+    the source keep the bundle's OHLC and are counted.
+    """
     with gzip.open(bundle, "rt", encoding="utf-8") as handle:
         data = json.load(handle)
     tables = data["tables"]
     ids = {row["id"]: row["ticker"] for row in tables["security"]}
     excluded = {(item["ticker"], item["date"]) for item in data.get("excludedPrices", [])}
+    audited = {(ticker, item["date"]) for ticker, audit in data.get("historyAudit", {}).items()
+               for item in audit.get("largeReturns", [])}
     wanted = set(tickers)
     rows: dict[str, dict[str, tuple[float, float, float, float]]] = {}
-    dropped = {"excluded": 0, "zero_volume_flat": 0, "bad_ohlc": 0}
+    dropped = {"excluded": 0, "audit_large_return": 0, "before_data_start": 0, "zero_volume_flat": 0, "bad_ohlc": 0}
     for row in tables["market_price"]:
         ticker = ids.get(row["security_id"])
         if row.get("interval") != "1d" or ticker not in wanted:
             continue
         day = row["price_time"][:10]
+        if data_start is not None and day < data_start:
+            dropped["before_data_start"] += 1
+            continue
         if (ticker, day) in excluded:
             dropped["excluded"] += 1
+            continue
+        if (ticker, day) in audited:
+            dropped["audit_large_return"] += 1
             continue
         o, h, l, c, a = (row.get(key) for key in ("open", "high", "low", "close", "adjusted_close"))
         if None in (o, h, l, c, a) or min(o, h, l, c, a) <= 0:
@@ -89,7 +134,22 @@ def load_ohlc_panel(bundle: Path, tickers=STOCKS, window: int = LOOKBACK):
         if not (l <= min(o, c) * (1 + 1e-9) and h >= max(o, c) * (1 - 1e-9)):
             dropped["bad_ohlc"] += 1
             continue
+        source = None if intraday is None else intraday.get(ticker, {}).get(day)
+        if intraday is not None:
+            if source is None:
+                dropped["intraday_source_missing"] = dropped.get("intraday_source_missing", 0) + 1
+            else:
+                so, sh, sl, sc = source
+                if not (sl <= min(so, sc) * (1 + 1e-9) and sh >= max(so, sc) * (1 - 1e-9)):
+                    dropped["intraday_source_bad_ohlc"] = dropped.get("intraday_source_bad_ohlc", 0) + 1
+                    source = None
         factor = a / c
+        if source is not None:
+            so, sh, sl, sc = source
+            adjusted_close = c * factor  # bit-identical to the bundle path, so returns do not move
+            scale = adjusted_close / sc
+            rows.setdefault(ticker, {})[day] = (so * scale, sh * scale, sl * scale, adjusted_close)
+            continue
         rows.setdefault(ticker, {})[day] = (o * factor, h * factor, l * factor, c * factor)
     missing = wanted - set(rows)
     if missing:
@@ -229,7 +289,7 @@ def compare(results: dict[str, dict], dates: list[str], returns: np.ndarray, por
     ]
     test_dates = dates[lookback:]
     years = np.array([day[:4] for day in test_dates])
-    summary = {"baseline": base, "models": {m: MODEL_NAMES[m] for m in models}, "fit": {}, "portfolios": {},
+    summary = {"baseline": base, "models": {m: MODEL_NAMES[m.split("@")[0]] + ("" if "@" not in m else f" [{m.split('@', 1)[1]}]") for m in models}, "fit": {}, "portfolios": {},
                "holmQL": {}, "assetVarianceQLIKE": {}}
     for m, r in results.items():
         summary["fit"][m] = {
@@ -237,7 +297,7 @@ def compare(results: dict[str, dict], dates: list[str], returns: np.ndarray, por
             "persistenceMedian": float(np.median(r["persistence"])),
             "persistenceP95": float(np.quantile(r["persistence"], 0.95)),
         }
-        if m == "yz_rgarch":
+        if m.startswith("yz_rgarch"):
             summary["fit"][m]["flooredRealizedOutOfSample"] = int(r["floored_out_of_sample"])
     for label in portfolios:
         per_level = {}
@@ -303,19 +363,29 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--seed-bundle", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--universe", choices=tuple(UNIVERSES), default="top10")
+    parser.add_argument("--finmind-ohlc", type=Path,
+                        help="directory of FinMind {ticker}.json responses; replaces bundle open/high/low")
+    parser.add_argument("--tag", default="", help="cache suffix starting with @, e.g. @yahoo; compare it via --models gjrx@yahoo")
     parser.add_argument("--run", choices=MODELS, help="replay one model and cache it; omit to compare")
     parser.add_argument("--models", default=",".join(MODELS), help="comparison order, baseline first")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
 
-    dates, returns, realized, info, selection = load_ohlc_panel(args.seed_bundle)
+    universe = UNIVERSES[args.universe]
+    tickers = universe["tickers"]
+    intraday = None if args.finmind_ohlc is None else load_finmind_intraday(args.finmind_ohlc, tickers)
+    dates, returns, realized, info, selection = load_ohlc_panel(
+        args.seed_bundle, tickers, data_start=universe["dataStart"], intraday=intraday)
+    # top10 keeps the namespace of the published run so its draws are unchanged
+    namespace = SEED_NAMESPACE if args.universe == "top10" else f"{SEED_NAMESPACE}:{args.universe}"
     portfolios = {
-        "cap": (cap_weights(selection), f"{SEED_NAMESPACE}:cap"),
-        "equal": (np.full(len(STOCKS), 1 / len(STOCKS)), f"{SEED_NAMESPACE}:equal"),
+        "cap": (cap_weights(selection, tickers), f"{namespace}:cap"),
+        "equal": (np.full(len(tickers), 1 / len(tickers)), f"{namespace}:equal"),
     }
     if args.run:
         result = replay(args.run, returns, realized, dates, portfolios)
-        np.savez(args.output / f"model_{args.run}.npz", **result)
+        np.savez(args.output / f"model_{args.run}{args.tag}.npz", **result)
         print(args.run, "done", flush=True)
         return
 
@@ -325,10 +395,10 @@ def main() -> None:
         with np.load(args.output / f"model_{m}.npz") as cached:
             results[m] = {key: cached[key] for key in cached.files}
     summary = compare(results, dates, returns, portfolios)
-    summary["assetVarianceQLIKE"] = {STOCKS[int(k)]: v for k, v in summary["assetVarianceQLIKE"].items()}
+    summary["assetVarianceQLIKE"] = {tickers[int(k)]: v for k, v in summary["assetVarianceQLIKE"].items()}
     test_dates = dates[LOOKBACK:]
     summary["panel"] = {
-        "assets": list(STOCKS), "from": dates[0], "to": dates[-1], "returnSessions": len(dates),
+        "universe": args.universe, "dataStart": universe["dataStart"], "assets": list(tickers), "from": dates[0], "to": dates[-1], "returnSessions": len(dates),
         "testFrom": test_dates[0], "testTo": test_dates[-1], "testSessions": len(test_dates),
         "lookback": LOOKBACK, "refitInterval": REFIT_INTERVAL, "simulations": SIMULATIONS,
         "bootstrap": {"repetitions": REPETITIONS, "blockLength": BLOCK_LENGTH},

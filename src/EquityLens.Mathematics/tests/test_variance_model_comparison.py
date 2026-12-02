@@ -277,3 +277,19 @@ def test_replay_draws_are_deterministic_per_offset():
 def test_holm_adjustment_is_monotone_and_capped():
     adjusted = holm({"a": 0.002, "b": 0.017, "c": 0.5})
     assert adjusted == pytest.approx({"a": 0.006, "b": 0.034, "c": 0.5})
+
+
+def test_intraday_source_replaces_shape_but_keeps_adjusted_returns(tmp_path):
+    bundle = _bundle(tmp_path)
+    source = {"AAA": {"2024-01-02": (20.0, 21.0, 19.0, 20.0), "2024-01-03": (20.0, 21.2, 19.8, 20.8)},
+              "BBB": {}}
+    base = load_ohlc_panel(bundle, ("AAA", "BBB"), window=252)
+    dates, returns, realized, info, _ = load_ohlc_panel(bundle, ("AAA", "BBB"), window=252, intraday=source)
+    assert dates == base[0]
+    np.testing.assert_array_equal(returns, base[1])
+    # AAA 01-03: raw source bar scaled by adjusted close 5.2 / raw close 20.8 = 0.25
+    o, h, l, c, pc = 20.0 * 0.25, 21.2 * 0.25, 19.8 * 0.25, 5.2, 5.0
+    expected = yang_zhang_daily(*(np.array([v]) for v in (o, h, l, c, pc)), yang_zhang_k(252))[0]
+    assert realized[0, 0] == pytest.approx(expected)
+    assert realized[1, 0] == pytest.approx(base[2][1, 0])  # BBB falls back to the bundle bar
+    assert info["droppedRows"]["intraday_source_missing"] == 5  # AAA 01-05 + four BBB sessions
