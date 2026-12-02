@@ -60,7 +60,7 @@ public sealed class PortfolioRiskDataPreparerTests
         Assert.Equal(1.3m, data.Weights[FirstSecurity]);
         Assert.Equal(0m, data.Weights[SecondSecurity]);
         var prices = data.AlignedPrices[FirstSecurity];
-        Assert.Equal(1.3m * (decimal)Math.Log((double)(prices[1] / prices[0])), data.PortfolioReturns[0]);
+        AssertLogReturn(1.3m * (decimal)Math.Log((double)(prices[1] / prices[0])), data.PortfolioReturns[0]);
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public sealed class PortfolioRiskDataPreparerTests
         Assert.Equal(359, input.ReturnDates.Count);
         Assert.Equal(From.AddDays(1), input.ReturnDates[0]);
         var expectedSecondReturn = (decimal)Math.Log((double)(200.6m / 200.5m));
-        Assert.Equal(expectedSecondReturn, input.AssetReturns[0][0]);
+        AssertLogReturn(expectedSecondReturn, input.AssetReturns[0][0]);
         var expectedPortfolio = input.Weights[0] * (200.6m / 200.5m - 1m) + input.Weights[1] * (100.7m / 100.5m - 1m);
         Assert.Equal(expectedPortfolio, input.PortfolioReturns[0]);
         Assert.NotNull(input.Assets);
@@ -168,7 +168,7 @@ public sealed class PortfolioRiskDataPreparerTests
         var first = 1 - second;
         // Day 5 is a zero-return carry-forward; the resumption day reflects the full two-day move.
         Assert.Equal(0m, backtest.AssetReturns[second][4]);
-        Assert.Equal((decimal)Math.Log((double)(201.1m / 200.9m)), backtest.AssetReturns[second][5]);
+        AssertLogReturn((decimal)Math.Log((double)(201.1m / 200.9m)), backtest.AssetReturns[second][5]);
         Assert.NotEqual(0m, backtest.AssetReturns[first][4]);
     }
 
@@ -204,8 +204,8 @@ public sealed class PortfolioRiskDataPreparerTests
         Assert.Equal(data.CommonDates.Skip(1), input.ReturnDates);
         var first = Array.IndexOf(input.Assets!.Select(asset => asset.SecurityId).ToArray(), FirstSecurity);
         Assert.Equal(0m, input.AssetReturns[first][0]);
-        Assert.Equal((decimal)Math.Log((double)(101.5m / 100.9m)), input.AssetReturns[first][1]);
-        Assert.Equal(data.Weights[SecondSecurity] * (decimal)Math.Log((double)(200.9m / 200.8m)),
+        AssertLogReturn((decimal)Math.Log((double)(101.5m / 100.9m)), input.AssetReturns[first][1]);
+        AssertLogReturn(data.Weights[SecondSecurity] * (decimal)Math.Log((double)(200.9m / 200.8m)),
             data.PortfolioReturns[0]);
         Assert.Equal(data.Weights[SecondSecurity] * (200.9m / 200.8m - 1m), input.PortfolioReturns[0]);
     }
@@ -299,6 +299,14 @@ public sealed class PortfolioRiskDataPreparerTests
         Assert.Equal("portfolio.not_found", monteCarlo.ErrorCode);
         Assert.False(db.ChangeTracker.HasChanges());
     }
+
+    // decimal -> double is not guaranteed to round correctly and can land one ULP apart
+    // depending on the decimal's scale and the runtime build, so log returns produced by
+    // the preparer and recomputed in a test may differ by ~2e-16. Compare at double precision.
+    private const decimal LogReturnTolerance = 1e-15m;
+
+    private static void AssertLogReturn(decimal expected, decimal actual) =>
+        Assert.InRange(actual, expected - LogReturnTolerance, expected + LogReturnTolerance);
 
     private static PortfolioRiskDataPreparer CreatePreparer(EquityLensDbContext db) => new(
         new PortfolioRepository(db), new MarketPriceRepository(db), new IdentityExchangeRates());
