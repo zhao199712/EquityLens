@@ -277,3 +277,40 @@ def test_replay_draws_are_deterministic_per_offset():
 def test_holm_adjustment_is_monotone_and_capped():
     adjusted = holm({"a": 0.002, "b": 0.017, "c": 0.5})
     assert adjusted == pytest.approx({"a": 0.006, "b": 0.034, "c": 0.5})
+
+
+def test_intraday_source_replaces_shape_but_keeps_adjusted_returns(tmp_path):
+    bundle = _bundle(tmp_path)
+    source = {"AAA": {"2024-01-02": (20.0, 21.0, 19.0, 20.0), "2024-01-03": (20.0, 21.2, 19.8, 20.8)},
+              "BBB": {}}
+    base = load_ohlc_panel(bundle, ("AAA", "BBB"), window=252)
+    dates, returns, realized, info, _ = load_ohlc_panel(bundle, ("AAA", "BBB"), window=252, intraday=source)
+    assert dates == base[0]
+    np.testing.assert_array_equal(returns, base[1])
+    # AAA 01-03: raw source bar scaled by adjusted close 5.2 / raw close 20.8 = 0.25
+    o, h, l, c, pc = 20.0 * 0.25, 21.2 * 0.25, 19.8 * 0.25, 5.2, 5.0
+    expected = yang_zhang_daily(*(np.array([v]) for v in (o, h, l, c, pc)), yang_zhang_k(252))[0]
+    assert realized[0, 0] == pytest.approx(expected)
+    assert realized[1, 0] == pytest.approx(base[2][1, 0])  # BBB falls back to the bundle bar
+    assert info["droppedRows"]["intraday_source_missing"] == 5  # AAA 01-05 + four BBB sessions
+
+
+def test_persistence_cap_override_applies_to_every_model_and_restores():
+    from equitylens_mathematics import garch
+    from equitylens_mathematics.research import gjr_garch_x, realized_garch, vt_gjr
+    from equitylens_mathematics.research.variance_model_comparison import override_persistence_cap
+
+    modules = (garch, vt_gjr, gjr_garch_x, realized_garch)
+    original = garch.MAX_HEALTHY_PERSISTENCE
+    try:
+        override_persistence_cap(0.999)
+        assert all(m.MAX_HEALTHY_PERSISTENCE == 0.999 for m in modules)
+        values = _simulate_gjr(1500, 0.002, 0.02, 0.08, 0.93, seed=3)  # persistence 0.99
+        params, *_ = fit_gjr_asset(values)
+        assert params.persistence < 0.999
+        with pytest.raises(ValueError):
+            override_persistence_cap(1.01)
+    finally:
+        for m in modules:
+            m.MAX_HEALTHY_PERSISTENCE = original
+    assert garch.MAX_HEALTHY_PERSISTENCE == 0.995
