@@ -33,8 +33,10 @@
 | 還原方法 | 官方公司行動事件鏈（297 個事件：息 218、權息 49、權 22、減資 2、分割 1 等；FinMind 為主、部分 Goodinfo／個案校正）；`adj_open/high/low/close` 為同一因子還原 |
 | 停牌 | 27 列以明確 null 表示（無補值、無沿用前值） |
 
-**未經 release lock 驗證。** 私有分發位置中的 `manifest.json` 實為 v3 版本（SHA 與 `data/seed/release-lock.json` 相同）；
-v4 manifest 推測在同目錄的 zip 內，但此次無法取得。`release-lock.json` 尚未更新至 v4，本報告數字在 lock 完成前屬研究參考。
+**研究資料鎖。** 檔案大小與 SHA-256 已鎖在 `data/seed/research-lock.json`（2026-12-13 以 `scripts/seed/research.py` 驗證：
+SHA 相符、64,185 列、OHLC 同一因子、27 列停牌為 null、無 volume=0 補值列）。v4 為研究專用 schema，不能匯入開發 DB，
+因此 `release-lock.json` 仍鎖 v3 開發資料包。私有 release `seed-v4-20261211` 發布前，`fetch.py --lock data/seed/research-lock.json`
+無法下載；v4 manifest（在私有分發位置的 zip 內）未納入鎖定。
 
 ### 2.2 轉接與口徑
 
@@ -149,7 +151,7 @@ v4 期望違約（有限樣本率 × 5,363）：278.3／144.8／64.4。違約數
 
 ## 6. 限制
 
-1. **v4 尚未 release lock**（見 §2.1），權重沿用 v3 快照。
+1. v4 已鎖 SHA-256，但私有 release 尚未發布、manifest 未鎖（見 §2.1）；權重沿用 v3 快照。
 2. 只重跑 long9；top10、危機期排除（v3 §3.10 第 4 點）、persistence 上限敏感度與 Yahoo OHLC 敏感度未重跑。
 3. 與 v3 共用相同標的與大部分期間，屬資料替換的穩健性檢查，不是獨立樣本。
 4. 倖存者偏誤同 v3（固定現時十大持股回看 20 年）。
