@@ -8,6 +8,7 @@ from pathlib import Path
 import urllib.error
 import urllib.request
 from seed import load_bundle
+import research
 
 
 class SafeRedirect(urllib.request.HTTPRedirectHandler):
@@ -43,13 +44,17 @@ def fetch(lock_path, output):
     directory = Path(output)
     directory.mkdir(parents=True, exist_ok=True)
     for name, expected in lock['assets'].items():
-        if name not in ('equitylens-seed-v1.json.gz', 'equitylens-seed-v2.json.gz', 'equitylens-seed-v3.json.gz', 'manifest.json'):
+        if name not in ('equitylens-seed-v1.json.gz', 'equitylens-seed-v2.json.gz', 'equitylens-seed-v3.json.gz',
+                        'equitylens-seed-v4-20261211.json.gz', 'manifest.json'):
             raise ValueError('Unexpected asset path')
         data = get(f"repos/{repository}/releases/assets/{assets[name]['id']}", binary=True)
         if hashlib.sha256(data).hexdigest() != expected['sha256'] or len(data) != expected['bytes']:
             raise ValueError(f'Checksum mismatch: {name}')
         (directory / name).write_bytes(data)
-    load_bundle(directory)
+    if lock.get('schema'):
+        research.verify(directory, lock)
+    else:
+        load_bundle(directory)
     print(f'Downloaded and validated {repository} {lock["tag"]}')
 
 

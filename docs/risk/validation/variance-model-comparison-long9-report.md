@@ -6,6 +6,9 @@
 程式：`research/variance_model_comparison.py --universe long9 --finmind-ohlc ...`
 輸出：`docs/risk/validation/variance-model-comparison-long9/`（每日 CSV 以 gzip 保存）
 
+> **2026-12-12 後續：** 以 seed v4（官方除權息事件還原價，至 2026-12-11）重跑，H1 原樣複製（p ≤ .0001）；
+> §3.10 DQ 仍 24/24 拒絕，資料品質可排除為違約聚集的主要來源。見 `variance-model-comparison-long9-seed-v4-report.md`。
+
 ## 1. 結論
 
 **H1 成立。** 等權軌 97.5%，GJR-X 平均 QL 比 VT-GARCH 低 3.5%（ΔQL = −3.33e-5），

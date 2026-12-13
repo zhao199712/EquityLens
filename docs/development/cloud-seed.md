@@ -2,6 +2,8 @@
 
 這套資料用於隔離開發，非正式部署、非歷史指數研究資料。程式與匯入工具在本 repo；資料包已發布於私有 [EquityLens-SeedData／seed-v3-20261105](https://github.com/zhao199712/EquityLens-SeedData/releases/tag/seed-v3-20261105)。版本與 SHA-256 由 `data/seed/release-lock.json` 鎖定，下載不跟隨 latest。
 
+研究專用的 seed v4（`equitylens-research-v4`，官方除權息事件還原 OHLC，至 2026-12-11）另由 `data/seed/research-lock.json` 鎖定，**不匯入開發 DB**。驗證本機檔案：`python3 scripts/seed/research.py --directory <dir>`；私有 release `seed-v4-20261211` 發布後可用 `python3 scripts/seed/fetch.py --lock data/seed/research-lock.json --output <dir>` 下載並驗證。
+
 ## 資料範圍（v3）
 
 - 使用者指定十檔：2330、2454、2317、2308、3711、1303、2383、2881、2891、2303，另加 0050 與加權價格指數 `^TWII`。持股權重合計 78.02%，來源為使用者提供、快照日期未指定，並非歷史各期權重。

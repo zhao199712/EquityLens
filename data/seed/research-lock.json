@@ -1,0 +1,13 @@
+{
+  "formatVersion": 1,
+  "repository": "zhao199712/EquityLens-SeedData",
+  "tag": "seed-v4-20261211",
+  "asOf": "2026-12-11",
+  "schema": "equitylens-research-v4",
+  "assets": {
+    "equitylens-seed-v4-20261211.json.gz": {
+      "bytes": 6323357,
+      "sha256": "435ab02dbe6261c05f001c678355f83413cab9a718f9cd90308f0f677c87c6eb"
+    }
+  }
+}
