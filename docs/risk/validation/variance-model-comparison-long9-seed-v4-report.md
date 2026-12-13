@@ -35,7 +35,7 @@
 
 **研究資料鎖。** 檔案大小與 SHA-256 已鎖在 `data/seed/research-lock.json`（2026-12-13 以 `scripts/seed/research.py` 驗證：
 SHA 相符、64,185 列、OHLC 同一因子、27 列停牌為 null、無 volume=0 補值列）。v4 為研究專用 schema，不能匯入開發 DB，
-因此 `release-lock.json` 仍鎖 v3 開發資料包。私有 release `seed-v4-20261211` 發布前，`fetch.py --lock data/seed/research-lock.json`
+因此 `release-lock.json` 仍鎖 v3 開發資料包。私有 release `seed-v4-top10-20261211` 發布前，`fetch.py --lock data/seed/research-lock.json`
 無法下載；v4 manifest（在私有分發位置的 zip 內）未納入鎖定。
 
 ### 2.2 轉接與口徑

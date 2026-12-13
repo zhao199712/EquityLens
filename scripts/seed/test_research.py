@@ -30,7 +30,7 @@ class ResearchLockTests(unittest.TestCase):
         blob = gzip.compress(json.dumps(data).encode())
         directory = tempfile.mkdtemp()
         (Path(directory) / NAME).write_bytes(blob)
-        lock = dict(formatVersion=1, repository='zhao199712/EquityLens-SeedData', tag='seed-v4-20261211',
+        lock = dict(formatVersion=1, repository='zhao199712/EquityLens-SeedData', tag='seed-v4-top10-20261211',
                     asOf='2026-12-11', schema='equitylens-research-v4',
                     assets={NAME: dict(bytes=len(blob), sha256=hashlib.sha256(blob).hexdigest())})
         return directory, lock
