@@ -13,9 +13,14 @@ maps them without changing any research code:
   a v3-derived file that carries it (seed v3 bundle or the repaired research
   prices file).
 
+The v4 input can be the research json.gz or the `prices.parquet` pinned by
+`data/seed/research-lock.json` (same per-session columns, more tickers). For
+parquet, only the lock's `tickers` are kept, which reproduces the json.gz rows
+exactly; reading it needs pyarrow.
+
 Usage:
     python -I research/seed_v4_to_v3_bundle.py \
-        equitylens-seed-v4-20261211.json.gz \
+        prices.parquet \
         equitylens-repaired-research-prices-v1.json.gz \
         bundle-v4-as-v3.json.gz
 
@@ -25,14 +30,33 @@ Research only. Seed data is private and must not be committed.
 import gzip
 import json
 import sys
+from pathlib import Path
+
+RESEARCH_LOCK = Path(__file__).resolve().parents[3] / "data/seed/research-lock.json"
+
+
+def load_v4(path: str) -> dict:
+    if not path.endswith(".parquet"):
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            return json.load(handle)
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    lock = json.loads(RESEARCH_LOCK.read_text())
+    table = pq.read_table(path)
+    table = table.filter(pc.is_in(table["ticker"], value_set=pa.array(lock["tickers"])))
+    records = table.to_pylist()
+    for row in records:
+        row["date"] = row["date"].isoformat()
+    return {"schema": lock["schema"], "as_of": lock["asOf"], "records": records}
 
 
 def main() -> None:
     if len(sys.argv) != 4:
         raise SystemExit(__doc__)
     v4_path, selection_source, out_path = sys.argv[1:4]
-    with gzip.open(v4_path, "rt", encoding="utf-8") as handle:
-        v4 = json.load(handle)
+    v4 = load_v4(v4_path)
     if v4.get("schema") != "equitylens-research-v4":
         raise SystemExit(f"unexpected schema {v4.get('schema')!r}")
     with gzip.open(selection_source, "rt", encoding="utf-8") as handle:

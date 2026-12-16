@@ -27,16 +27,18 @@
 
 | 項目 | 值 |
 |---|---|
-| 檔案 | `equitylens-seed-v4-20261211.json.gz`（schema `equitylens-research-v4`，`research_only: true`） |
+| 檔案 | `equitylens-seed-v4-20261211.json.gz`（schema `equitylens-research-v4`，`research_only: true`）；同樣資料現由私有 release `seed-v4-20261211` 的 `prices.parquet` 提供（見下） |
 | SHA-256 | `435ab02dbe6261c05f001c678355f83413cab9a718f9cd90308f0f677c87c6eb`（6,323,357 bytes） |
 | 期間 | 2004-01-02 ~ **2026-12-11**（3711 自 2018-04-30） |
 | 還原方法 | 官方公司行動事件鏈（297 個事件：息 218、權息 49、權 22、減資 2、分割 1 等；FinMind 為主、部分 Goodinfo／個案校正）；`adj_open/high/low/close` 為同一因子還原 |
 | 停牌 | 27 列以明確 null 表示（無補值、無沿用前值） |
 
-**研究資料鎖。** 檔案大小與 SHA-256 已鎖在 `data/seed/research-lock.json`（2026-12-13 以 `scripts/seed/research.py` 驗證：
-SHA 相符、64,185 列、OHLC 同一因子、27 列停牌為 null、無 volume=0 補值列）。v4 為研究專用 schema，不能匯入開發 DB，
-因此 `release-lock.json` 仍鎖 v3 開發資料包。私有 release `seed-v4-20261211` 發布前，`fetch.py --lock data/seed/research-lock.json`
-無法下載；v4 manifest（在私有分發位置的 zip 內）未納入鎖定。
+**研究資料鎖。** `data/seed/research-lock.json` 鎖定私有 release `seed-v4-20261211` 的 `prices.parquet`
+（15,988,913 bytes，SHA-256 `a3be0d5cf9d3b0566ba8c305290310411ef3d0dbce4c1b4e13cd50798eb772c9`）。該檔為 0050 五十檔成分股與 ^TWII，
+研究只取鎖檔列出的 12 檔。2026-12-16 比對：這 12 檔共 64,185 列，與上表 json.gz 逐列相同（raw／adj OHLC、成交量、total return index、
+狀態皆無差異，同樣 27 列停牌），以 `seed_v4_to_v3_bundle.py` 轉出的 bundle 也完全相同，因此本報告結果不受影響。
+`scripts/seed/research.py` 驗證 SHA、列數、最後日期、OHLC 同一因子、停牌為 null、無 volume=0 補值列。v4 為研究專用 schema，
+不能匯入開發 DB，因此 `release-lock.json` 仍鎖 v3 開發資料包。v4 manifest（在私有分發位置的 zip 內）未納入鎖定。
 
 ### 2.2 轉接與口徑
 
@@ -151,7 +153,7 @@ v4 期望違約（有限樣本率 × 5,363）：278.3／144.8／64.4。違約數
 
 ## 6. 限制
 
-1. v4 已鎖 SHA-256，但私有 release 尚未發布、manifest 未鎖（見 §2.1）；權重沿用 v3 快照。
+1. v4 資料已由私有 release 的 `prices.parquet` 鎖定，manifest 未鎖（見 §2.1）；權重沿用 v3 快照。
 2. 只重跑 long9；top10、危機期排除（v3 §3.10 第 4 點）、persistence 上限敏感度與 Yahoo OHLC 敏感度未重跑。
 3. 與 v3 共用相同標的與大部分期間，屬資料替換的穩健性檢查，不是獨立樣本。
 4. 倖存者偏誤同 v3（固定現時十大持股回看 20 年）。
@@ -159,7 +161,7 @@ v4 期望違約（有限樣本率 × 5,363）：278.3／144.8／64.4。違約數
 ## 7. 重現
 
 ```bash
-V4=/path/to/equitylens-seed-v4-20261211.json.gz
+V4=/path/to/prices.parquet   # fetch.py --lock data/seed/research-lock.json 下載；舊 json.gz 亦可
 SEL=/path/to/equitylens-repaired-research-prices-v1.json.gz   # 或 seed v3 bundle，提供 selection 權重
 B=/tmp/bundle-v4-as-v3.json.gz; OUT=/tmp/long9-v4
 python -I src/EquityLens.Mathematics/research/seed_v4_to_v3_bundle.py $V4 $SEL $B
