@@ -5,7 +5,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 import research
+
+try:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+except ImportError:
+    pa = None
 
 NAME = 'equitylens-seed-v4-20261211.json.gz'
 
@@ -74,8 +81,76 @@ class ResearchLockTests(unittest.TestCase):
     def test_committed_research_lock_shape(self):
         lock = json.loads(research.DEFAULT_LOCK.read_text())
         self.assertEqual(lock['schema'], 'equitylens-research-v4')
-        self.assertEqual(list(lock['assets']), [NAME])
-        self.assertRegex(lock['assets'][NAME]['sha256'], '^[0-9a-f]{64}$')
+        self.assertEqual(lock['format'], 'parquet')
+        self.assertEqual(list(lock['assets']), [PARQUET])
+        self.assertRegex(lock['assets'][PARQUET]['sha256'], '^[0-9a-f]{64}$')
+        self.assertEqual(len(lock['tickers']), 12)
+        self.assertGreater(lock['rows'], 0)
+
+
+PARQUET = 'prices.parquet'
+
+
+def parquet_lock(directory, blob, tickers=('2330',), rows=2):
+    return dict(formatVersion=1, repository='zhao199712/EquityLens-SeedData', tag='seed-v4-20261211',
+                asOf='2026-12-11', schema='equitylens-research-v4', format='parquet',
+                tickers=list(tickers), rows=rows,
+                assets={PARQUET: dict(bytes=len(blob), sha256=hashlib.sha256(blob).hexdigest())})
+
+
+class ParquetLockTests(unittest.TestCase):
+    def write(self, records):
+        directory = tempfile.mkdtemp()
+        path = Path(directory) / PARQUET
+        if pa is None:
+            path.write_bytes(b'not parquet')
+        else:
+            table = pa.Table.from_pylist(records)
+            table = table.set_column(table.schema.get_field_index('date'), 'date',
+                                     table['date'].cast(pa.string()).cast(pa.date32()))
+            pq.write_table(table, path)
+        return directory, path.read_bytes()
+
+    def records(self):
+        # A ticker outside the lock (with a no_quote row) must be ignored by the filter.
+        other = [row('2026-12-11', ticker='1216'), row('2026-12-10', ticker='1216', status='suspended')]
+        other[1]['status'] = 'no_quote'
+        return fixture()['records'] + other
+
+    def test_checksum_only_without_pyarrow(self):
+        directory, blob = self.write(self.records())
+        with mock.patch.dict('sys.modules', {'pyarrow': None}):
+            self.assertIsNone(research.verify(directory, parquet_lock(directory, blob)))
+
+    def test_checksum_mismatch_rejected(self):
+        directory, blob = self.write(self.records())
+        lock = parquet_lock(directory, blob); lock['assets'][PARQUET]['bytes'] += 1
+        with self.assertRaisesRegex(ValueError, 'Checksum'):
+            research.verify(directory, lock)
+
+    @unittest.skipIf(pa is None, 'pyarrow not installed')
+    def test_valid_subset_passes(self):
+        directory, blob = self.write(self.records())
+        self.assertEqual(research.verify(directory, parquet_lock(directory, blob)), 2)
+
+    @unittest.skipIf(pa is None, 'pyarrow not installed')
+    def test_row_count_must_match(self):
+        directory, blob = self.write(self.records())
+        with self.assertRaisesRegex(ValueError, 'Row count'):
+            research.verify(directory, parquet_lock(directory, blob, rows=3))
+
+    @unittest.skipIf(pa is None, 'pyarrow not installed')
+    def test_missing_ticker_rejected(self):
+        directory, blob = self.write(self.records())
+        with self.assertRaisesRegex(ValueError, 'Missing tickers'):
+            research.verify(directory, parquet_lock(directory, blob, tickers=('2330', '2454')))
+
+    @unittest.skipIf(pa is None, 'pyarrow not installed')
+    def test_mixed_adjustment_rejected(self):
+        records = self.records(); records[0]['adj_open'] = 50.5
+        directory, blob = self.write(records)
+        with self.assertRaisesRegex(ValueError, 'different factors'):
+            research.verify(directory, parquet_lock(directory, blob))
 
 
 if __name__ == '__main__':
